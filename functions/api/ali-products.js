@@ -40,80 +40,118 @@ async function refreshAccessToken(appKey, appSecret, refreshToken, kvBinding) {
   return data;
 }
 
+async function callSyncApi(appKey, appSecret, token, extraParams) {
+  const params = {
+    app_key: appKey,
+    session: token,
+    sign_method: "sha256",
+    timestamp: Date.now().toString(),
+    ...extraParams
+  };
+  params.sign = await signIopRequest(params, appSecret, "");
+
+  const res = await fetch("https://api-sg.aliexpress.com/sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
+    body: new URLSearchParams(params).toString()
+  });
+
+  const text = await res.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { raw_error: text, http_status: res.status };
+  }
+}
+
 export async function onRequestGet({ request, env }) {
-  const url = new URL(request.url);
-  const keyword = url.searchParams.get("keyword") || "wireless earbuds";
-  const country = url.searchParams.get("country") || "GH";
-  const pageNo = url.searchParams.get("page") || "1";
+  try {
+    const url = new URL(request.url);
+    const keyword = url.searchParams.get("keyword") || "wireless earbuds";
+    const country = url.searchParams.get("country") || "US";
+    const pageNo = url.searchParams.get("page") || "1";
 
-  const appKey = (env.ALI_APP_KEY || "").trim();
-  const appSecret = (env.ALI_APP_SECRET || "").trim();
+    const appKey = (env.ALI_APP_KEY || "").trim();
+    const appSecret = (env.ALI_APP_SECRET || "").trim();
 
-  if (!appKey || !appSecret) {
-    return new Response(
-      JSON.stringify({ error: "Missing ALI_APP_KEY or ALI_APP_SECRET in Cloudflare Secrets" }, null, 2),
-      { status: 500, headers: { "Content-Type": "application/json" } }
-    );
-  }
+    if (!appKey || !appSecret) {
+      return new Response(
+        JSON.stringify({ error: "Missing ALI_APP_KEY or ALI_APP_SECRET in Cloudflare Secrets" }, null, 2),
+        { status: 500, headers: { "Content-Type": "application/json" } }
+      );
+    }
 
-  const rawToken = env.ALI_TOKENS ? await env.ALI_TOKENS.get("token_data") : null;
-  let tokenObj = rawToken ? JSON.parse(rawToken) : {};
-  let accessToken = (tokenObj.access_token || "").trim();
+    const rawToken = env.ALI_TOKENS ? await env.ALI_TOKENS.get("token_data") : null;
+    let tokenObj = rawToken ? JSON.parse(rawToken) : {};
+    let accessToken = (tokenObj.access_token || "").trim();
 
-  if (!accessToken) {
-    return new Response(
-      JSON.stringify({ error: "No token in KV yet — authorize once at https://phillab.store/api/ali-auth" }, null, 2),
-      { status: 401, headers: { "Content-Type": "application/json" } }
-    );
-  }
+    if (!accessToken) {
+      return new Response(
+        JSON.stringify({ error: "No token in KV — re-authorize at https://phillab.store/api/ali-auth" }, null, 2),
+        { status: 401, headers: { "Content-Type": "application/json" } }
+      );
+    }
 
-  const searchProducts = async (token) => {
-    const params = {
-      app_key: appKey,
-      session: token,
+    // Attempt 1: Keyword search (aliexpress.ds.text.search)
+    let data = await callSyncApi(appKey, appSecret, accessToken, {
       method: "aliexpress.ds.text.search",
-      sign_method: "sha256",
-      timestamp: Date.now().toString(),
       keyWord: keyword,
       local: "en_US",
       countryCode: country,
       currency: "USD",
       pageSize: "20",
-      pageIndex: pageNo,
-      sortBy: "volumeDesc"
-    };
-
-    params.sign = await signIopRequest(params, appSecret, "");
-
-    const apiRes = await fetch("https://api-sg.aliexpress.com/sync", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
-      body: new URLSearchParams(params).toString()
+      pageIndex: pageNo
     });
 
-    return apiRes.json();
-  };
-
-  try {
-    let data = await searchProducts(accessToken);
-
+    // Auto-refresh token if expired
     if (data?.error_response?.code === "InvalidSession" && tokenObj.refresh_token) {
       const refreshed = await refreshAccessToken(appKey, appSecret, tokenObj.refresh_token, env.ALI_TOKENS);
       if (refreshed.access_token) {
-        data = await searchProducts(refreshed.access_token);
+        accessToken = refreshed.access_token;
+        data = await callSyncApi(appKey, appSecret, accessToken, {
+          method: "aliexpress.ds.text.search",
+          keyWord: keyword,
+          local: "en_US",
+          countryCode: country,
+          currency: "USD",
+          pageSize: "20",
+          pageIndex: pageNo
+        });
       }
+    }
+
+    // Attempt 2: If text.search failed, fallback to DS_Best_Sellers feed
+    if (data?.error_response) {
+      const feedFallback = await callSyncApi(appKey, appSecret, accessToken, {
+        method: "aliexpress.ds.recommend.feed.get",
+        feed_name: "DS_Best_Sellers",
+        target_currency: "USD",
+        target_language: "EN",
+        country: "US",
+        page_no: pageNo,
+        page_size: "20"
+      });
+
+      return new Response(
+        JSON.stringify(
+          {
+            search_error: data.error_response,
+            fallback_feed_result: feedFallback
+          },
+          null,
+          2
+        ),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
     }
 
     return new Response(JSON.stringify(data, null, 2), {
       status: 200,
-      headers: {
-        "Content-Type": "application/json",
-        "Cache-Control": "public, max-age=900"
-      }
+      headers: { "Content-Type": "application/json" }
     });
   } catch (err) {
     return new Response(
-      JSON.stringify({ error: "AliExpress API request failed", details: err.message }, null, 2),
+      JSON.stringify({ crash_error: err.message, stack: err.stack }, null, 2),
       { status: 500, headers: { "Content-Type": "application/json" } }
     );
   }
