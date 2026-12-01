@@ -29,7 +29,7 @@ export async function onRequestGet({ request, env }) {
     timestamp: Date.now().toString()
   };
 
-  // Sort keys by ASCII order, concatenate key+value, and prepend apiPath
+  // IOP System API signature: apiPath + sorted key+value pairs
   const sortedKeys = Object.keys(params).sort();
   const signBase = apiPath + sortedKeys.map((k) => `${k}${params[k]}`).join("");
 
@@ -47,7 +47,6 @@ export async function onRequestGet({ request, env }) {
     .join("")
     .toUpperCase();
 
-  // Send parameters in the URL query string to /rest/auth/token/create
   const tokenUrl = `https://api-sg.aliexpress.com/rest${apiPath}?${new URLSearchParams(params).toString()}`;
 
   try {
@@ -60,13 +59,19 @@ export async function onRequestGet({ request, env }) {
       parsed = { raw: rawText };
     }
 
+    // Automatically store tokens in your ALI_TOKENS KV namespace
+    let savedToKv = false;
+    if (parsed.access_token && env.ALI_TOKENS) {
+      await env.ALI_TOKENS.put("token_data", JSON.stringify(parsed));
+      savedToKv = true;
+    }
+
     return new Response(
       JSON.stringify(
         {
-          status: parsed.access_token ? "SUCCESS — Save tokens below to Cloudflare Secrets" : "FAILED",
-          access_token: parsed.access_token || null,
-          refresh_token: parsed.refresh_token || null,
-          expires_in: parsed.expires_in || null,
+          status: parsed.access_token ? "SUCCESS — Tokens saved automatically to KV!" : "FAILED",
+          saved_to_kv: savedToKv,
+          next_step: parsed.access_token ? "Visit https://phillab.store/api/ali-products" : "Check full_response below",
           full_response: parsed
         },
         null,
