@@ -42,7 +42,7 @@ async function refreshAccessToken(appKey, appSecret, refreshToken, kvBinding) {
 
 export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
-  const feedName = url.searchParams.get("feed") || "ds-bestselling";
+  const keyword = url.searchParams.get("keyword") || "wireless earbuds";
   const country = url.searchParams.get("country") || "GH";
   const pageNo = url.searchParams.get("page") || "1";
 
@@ -56,7 +56,6 @@ export async function onRequestGet({ request, env }) {
     );
   }
 
-  // 1. Read saved tokens from your ALI_TOKENS KV namespace
   const rawToken = env.ALI_TOKENS ? await env.ALI_TOKENS.get("token_data") : null;
   let tokenObj = rawToken ? JSON.parse(rawToken) : {};
   let accessToken = (tokenObj.access_token || "").trim();
@@ -68,23 +67,22 @@ export async function onRequestGet({ request, env }) {
     );
   }
 
-  // Helper to call AliExpress /sync API
-  const fetchFeed = async (token) => {
+  const searchProducts = async (token) => {
     const params = {
       app_key: appKey,
       session: token,
-      method: "aliexpress.ds.recommend.feed.get",
+      method: "aliexpress.ds.text.search",
       sign_method: "sha256",
       timestamp: Date.now().toString(),
-      feed_name: feedName,
-      target_currency: "USD",
-      target_language: "EN",
-      country: country,
-      page_no: pageNo,
-      page_size: "20"
+      keyWord: keyword,
+      local: "en_US",
+      countryCode: country,
+      currency: "USD",
+      pageSize: "20",
+      pageIndex: pageNo,
+      sortBy: "volumeDesc"
     };
 
-    // On /sync, apiPath is empty ("")
     params.sign = await signIopRequest(params, appSecret, "");
 
     const apiRes = await fetch("https://api-sg.aliexpress.com/sync", {
@@ -97,13 +95,12 @@ export async function onRequestGet({ request, env }) {
   };
 
   try {
-    let data = await fetchFeed(accessToken);
+    let data = await searchProducts(accessToken);
 
-    // 2. If access_token expired, automatically refresh it using refresh_token and retry
     if (data?.error_response?.code === "InvalidSession" && tokenObj.refresh_token) {
       const refreshed = await refreshAccessToken(appKey, appSecret, tokenObj.refresh_token, env.ALI_TOKENS);
       if (refreshed.access_token) {
-        data = await fetchFeed(refreshed.access_token);
+        data = await searchProducts(refreshed.access_token);
       }
     }
 
