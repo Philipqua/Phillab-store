@@ -6,18 +6,17 @@ export async function onRequestGet({ request, env }) {
 
   if (!code) {
     return new Response(
-      JSON.stringify({ error: "Missing ?code= parameter from AliExpress redirect" }, null, 2),
+      JSON.stringify({ error: "No ?code= found. Start at /api/ali-auth first." }, null, 2),
       { status: 400, headers: { "Content-Type": "application/json" } }
     );
   }
 
-  // .trim() removes any accidental spaces/newlines copied into Cloudflare Secrets
   const appKey = (env.ALI_APP_KEY || "").trim();
   const appSecret = (env.ALI_APP_SECRET || "").trim();
 
   if (!appKey || !appSecret) {
     return new Response(
-      JSON.stringify({ error: "ALI_APP_KEY or ALI_APP_SECRET is missing in Cloudflare Secrets" }, null, 2),
+      JSON.stringify({ error: "ALI_APP_KEY or ALI_APP_SECRET missing in Cloudflare Secrets" }, null, 2),
       { status: 500, headers: { "Content-Type": "application/json" } }
     );
   }
@@ -26,11 +25,11 @@ export async function onRequestGet({ request, env }) {
   const params = {
     app_key: appKey,
     code: code.trim(),
-    sign_method: "hmac-sha256",
+    sign_method: "sha256",
     timestamp: Date.now().toString()
   };
 
-  // IOP System API signature: apiPath + sorted key+value pairs
+  // Sort keys by ASCII order, concatenate key+value, and prepend apiPath
   const sortedKeys = Object.keys(params).sort();
   const signBase = apiPath + sortedKeys.map((k) => `${k}${params[k]}`).join("");
 
@@ -48,20 +47,27 @@ export async function onRequestGet({ request, env }) {
     .join("")
     .toUpperCase();
 
-  try {
-    const tokenRes = await fetch(`https://api-sg.aliexpress.com/rest${apiPath}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
-      body: new URLSearchParams(params).toString()
-    });
+  // Send parameters in the URL query string to /rest/auth/token/create
+  const tokenUrl = `https://api-sg.aliexpress.com/rest${apiPath}?${new URLSearchParams(params).toString()}`;
 
+  try {
+    const tokenRes = await fetch(tokenUrl, { method: "GET" });
     const rawText = await tokenRes.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = { raw: rawText };
+    }
 
     return new Response(
       JSON.stringify(
         {
-          http_status: tokenRes.status,
-          ali_response: rawText ? JSON.parse(rawText) : { raw: "" }
+          status: parsed.access_token ? "SUCCESS — Save tokens below to Cloudflare Secrets" : "FAILED",
+          access_token: parsed.access_token || null,
+          refresh_token: parsed.refresh_token || null,
+          expires_in: parsed.expires_in || null,
+          full_response: parsed
         },
         null,
         2
@@ -70,7 +76,7 @@ export async function onRequestGet({ request, env }) {
     );
   } catch (err) {
     return new Response(
-      JSON.stringify({ error: "Token exchange request failed", details: err.message }, null, 2),
+      JSON.stringify({ error: "Network error calling AliExpress", details: err.message }, null, 2),
       { status: 500, headers: { "Content-Type": "application/json" } }
     );
   }
