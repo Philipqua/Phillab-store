@@ -19,6 +19,27 @@ async function signIopRequest(params, appSecret, apiPath = "") {
     .toUpperCase();
 }
 
+async function refreshAccessToken(appKey, appSecret, refreshToken, kvBinding) {
+  const apiPath = "/auth/token/refresh";
+  const params = {
+    app_key: appKey,
+    refresh_token: refreshToken,
+    sign_method: "sha256",
+    timestamp: Date.now().toString()
+  };
+
+  params.sign = await signIopRequest(params, appSecret, apiPath);
+  const refreshUrl = `https://api-sg.aliexpress.com/rest${apiPath}?${new URLSearchParams(params).toString()}`;
+
+  const res = await fetch(refreshUrl, { method: "GET" });
+  const data = await res.json();
+
+  if (data.access_token && kvBinding) {
+    await kvBinding.put("token_data", JSON.stringify(data));
+  }
+  return data;
+}
+
 export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
   const feedName = url.searchParams.get("feed") || "ds-bestselling";
@@ -27,47 +48,64 @@ export async function onRequestGet({ request, env }) {
 
   const appKey = (env.ALI_APP_KEY || "").trim();
   const appSecret = (env.ALI_APP_SECRET || "").trim();
-  const accessToken = (env.ALI_ACCESS_TOKEN || "").trim();
 
-  if (!appKey || !appSecret || !accessToken) {
+  if (!appKey || !appSecret) {
     return new Response(
-      JSON.stringify(
-        {
-          error: "Missing ALI_APP_KEY, ALI_APP_SECRET, or ALI_ACCESS_TOKEN in Cloudflare Secrets"
-        },
-        null,
-        2
-      ),
+      JSON.stringify({ error: "Missing ALI_APP_KEY or ALI_APP_SECRET in Cloudflare Secrets" }, null, 2),
       { status: 500, headers: { "Content-Type": "application/json" } }
     );
   }
 
-  // Business API parameters for /sync (NO apiPath prepended to signature)
-  const params = {
-    app_key: appKey,
-    session: accessToken,
-    method: "aliexpress.ds.recommend.feed.get",
-    sign_method: "sha256",
-    timestamp: Date.now().toString(),
-    feed_name: feedName,
-    target_currency: "USD",
-    target_language: "EN",
-    country: country,
-    page_no: pageNo,
-    page_size: "20"
-  };
+  // 1. Read saved tokens from your ALI_TOKENS KV namespace
+  const rawToken = env.ALI_TOKENS ? await env.ALI_TOKENS.get("token_data") : null;
+  let tokenObj = rawToken ? JSON.parse(rawToken) : {};
+  let accessToken = (tokenObj.access_token || "").trim();
 
-  // CRITICAL: On /sync, apiPath is empty ("") — only sorted key+value pairs are signed
-  params.sign = await signIopRequest(params, appSecret, "");
+  if (!accessToken) {
+    return new Response(
+      JSON.stringify({ error: "No token in KV yet — authorize once at https://phillab.store/api/ali-auth" }, null, 2),
+      { status: 401, headers: { "Content-Type": "application/json" } }
+    );
+  }
 
-  try {
+  // Helper to call AliExpress /sync API
+  const fetchFeed = async (token) => {
+    const params = {
+      app_key: appKey,
+      session: token,
+      method: "aliexpress.ds.recommend.feed.get",
+      sign_method: "sha256",
+      timestamp: Date.now().toString(),
+      feed_name: feedName,
+      target_currency: "USD",
+      target_language: "EN",
+      country: country,
+      page_no: pageNo,
+      page_size: "20"
+    };
+
+    // On /sync, apiPath is empty ("")
+    params.sign = await signIopRequest(params, appSecret, "");
+
     const apiRes = await fetch("https://api-sg.aliexpress.com/sync", {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded;charset=utf-8" },
       body: new URLSearchParams(params).toString()
     });
 
-    const data = await apiRes.json();
+    return apiRes.json();
+  };
+
+  try {
+    let data = await fetchFeed(accessToken);
+
+    // 2. If access_token expired, automatically refresh it using refresh_token and retry
+    if (data?.error_response?.code === "InvalidSession" && tokenObj.refresh_token) {
+      const refreshed = await refreshAccessToken(appKey, appSecret, tokenObj.refresh_token, env.ALI_TOKENS);
+      if (refreshed.access_token) {
+        data = await fetchFeed(refreshed.access_token);
+      }
+    }
 
     return new Response(JSON.stringify(data, null, 2), {
       status: 200,
