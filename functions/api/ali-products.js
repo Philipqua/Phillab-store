@@ -107,6 +107,28 @@ function sortedConcat(params) {
   return Object.keys(params).sort().map(k => k + params[k]).join("");
 }
 
+async function callApi(appKey, appSecret, accessToken, method, extraParams) {
+  const params = {
+    method,
+    app_key: appKey,
+    session: accessToken,
+    timestamp: String(Date.now()),
+    format: "json",
+    v: "2.0",
+    sign_method: "md5",
+    ...extraParams,
+  };
+  params.sign = md5(appSecret + sortedConcat(params) + appSecret).toUpperCase();
+
+  const res = await fetch("https://api-sg.aliexpress.com/sync", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(params),
+  });
+  const text = await res.text();
+  try { return JSON.parse(text); } catch { return { raw: text.substring(0, 300) }; }
+}
+
 export async function onRequestGet(context) {
   try {
     const appKey = context.env.ALI_APP_KEY;
@@ -114,40 +136,29 @@ export async function onRequestGet(context) {
     const accessToken = await context.env.ALI_TOKENS.get("access_token");
 
     if (!accessToken) {
-      return new Response(JSON.stringify({ error: "No access_token in KV. Add it in Workers KV." }), {
+      return new Response(JSON.stringify({ error: "No access_token in KV." }), {
         status: 500, headers: { "Content-Type": "application/json" },
       });
     }
 
-    const url = new URL(context.request.url);
-    const page = url.searchParams.get("page") || "1";
-    const pageSize = url.searchParams.get("pageSize") || "20";
+    // Try several known AliExpress Dropshipping method names
+    const methods = [
+      { method: "aliexpress.ds.recommend.feed.get", extra: { feed_name: "DS bestseller", target_currency: "USD", target_language: "EN", country: "US", page_size: "20" } },
+      { method: "aliexpress.ds.product.get", extra: { product_id: "1005000000000000" } },
+      { method: "aliexpress.ds.category.get", extra: {} },
+      { method: "aliexpress.product.productgroups.get", extra: {} },
+    ];
 
-    // Standard TOP /sync gateway call
-    const params = {
-      method: "aliexpress.ds.product.list",
-      app_key: appKey,
-      session: accessToken,
-      timestamp: String(Date.now()),
-      format: "json",
-      v: "2.0",
-      sign_method: "md5",
-      page_no: page,
-      page_size: pageSize,
-    };
-    params.sign = md5(appSecret + sortedConcat(params) + appSecret).toUpperCase();
+    const results = [];
+    for (const m of methods) {
+      const resp = await callApi(appKey, appSecret, accessToken, m.method, m.extra);
+      const code = resp?.error_response?.code || "OK";
+      results.push({ method: m.method, code, response: resp });
+      // Stop at the first method that is valid (not InvalidApiPath)
+      if (code !== "InvalidApiPath") break;
+    }
 
-    const res = await fetch("https://api-sg.aliexpress.com/sync", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams(params),
-    });
-
-    const text = await res.text();
-    let data;
-    try { data = JSON.parse(text); } catch { data = { raw: text.substring(0, 500) }; }
-
-    return new Response(JSON.stringify(data, null, 2), {
+    return new Response(JSON.stringify(results, null, 2), {
       status: 200,
       headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "https://phillab.store" },
     });
