@@ -21,9 +21,10 @@ async function signSha256(params, appSecret) {
 
 export async function onRequestGet({ request, env }) {
   const url = new URL(request.url);
-  const feedName = url.searchParams.get("feed") || "DS_Best_Sellers";
+  const keyword = url.searchParams.get("keyword") || "wireless earbuds";
+  const feedName = url.searchParams.get("feed") || "";
   const country = url.searchParams.get("country") || "US";
-  const categoryId = url.searchParams.get("category_id") || "";
+  const pageNo = url.searchParams.get("page") || "1";
 
   const appKey = (env.ALI_APP_KEY || "").trim();
   const appSecret = (env.ALI_APP_SECRET || "").trim();
@@ -39,22 +40,38 @@ export async function onRequestGet({ request, env }) {
     );
   }
 
-  const params = {
+  let params = {
     app_key: appKey,
     session: accessToken,
-    method: "aliexpress.ds.recommend.feed.get",
     sign_method: "sha256",
-    timestamp: Date.now().toString(),
-    feed_name: feedName,
-    target_currency: "USD",
-    target_language: "EN",
-    country: country,
-    page_no: "1",
-    page_size: "20"
+    timestamp: Date.now().toString()
   };
 
-  if (categoryId) {
-    params.category_id = categoryId;
+  if (feedName) {
+    // Valid feed names: ds-bestselling, ds-new-arrival, ds-promotion, ds-top-selection
+    params = {
+      ...params,
+      method: "aliexpress.ds.recommend.feed.get",
+      feed_name: feedName,
+      target_currency: "USD",
+      target_language: "EN",
+      country: country,
+      page_no: pageNo,
+      page_size: "20"
+    };
+  } else {
+    // Keyword search across AliExpress Dropshipping catalog
+    params = {
+      ...params,
+      method: "aliexpress.ds.text.search",
+      keyWord: keyword,
+      local: "en_US",
+      countryCode: country,
+      currency: "USD",
+      pageSize: "20",
+      pageIndex: pageNo,
+      sortBy: "volumeDesc"
+    };
   }
 
   params.sign = await signSha256(params, appSecret);
