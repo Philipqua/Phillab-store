@@ -21,6 +21,11 @@ export async function onRequestGet({ request, env }) {
     );
   }
 
+  // Stops someone else's authorization from replacing your token
+  if (env.ALI_TOKENS && (await env.ALI_TOKENS.get("token_data"))) {
+    return new Response("Already connected", { status: 403 });
+  }
+
   const apiPath = "/auth/token/create";
   const params = {
     app_key: appKey,
@@ -71,8 +76,9 @@ export async function onRequestGet({ request, env }) {
         {
           status: parsed.access_token ? "SUCCESS — Tokens saved automatically to KV!" : "FAILED",
           saved_to_kv: savedToKv,
-          next_step: parsed.access_token ? "Visit https://phillab.store/api/ali-products" : "Check full_response below",
-          full_response: parsed
+          next_step: parsed.access_token ? "Visit https://phillab.store/api/ali-products" : "Check error_message below",
+          error_code: parsed.code,
+          error_message: parsed.message
         },
         null,
         2
