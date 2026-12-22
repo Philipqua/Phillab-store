@@ -42,7 +42,7 @@ export async function onRequestGet({ request, env }) {
   const keyword = url.searchParams.get("keyword") || "wireless earbuds";
   const country = url.searchParams.get("country") || "GH";
   const pageNo = url.searchParams.get("page") || "1";
-  const markup = parseFloat(url.searchParams.get("markup") || "1.45"); // 45% default retail margin
+  const markup = 1.45; // 45% retail margin, fixed so visitors cannot change it
 
   const appKey = (env.ALI_APP_KEY || "").trim();
   const appSecret = (env.ALI_APP_SECRET || "").trim();
@@ -85,11 +85,19 @@ export async function onRequestGet({ request, env }) {
 
   let data = await runSearch(accessToken);
 
-  if (data?.error_response?.code === "InvalidSession" && tokenObj.refresh_token) {
+  if (["InvalidSession", "IllegalAccessToken"].includes(data?.error_response?.code) && tokenObj.refresh_token) {
     const refreshed = await refreshAccessToken(appKey, appSecret, tokenObj.refresh_token, env.ALI_TOKENS);
     if (refreshed.access_token) {
       data = await runSearch(refreshed.access_token);
     }
+  }
+
+  if (data?.error_response) {
+    const e = data.error_response;
+    return new Response(
+      JSON.stringify({ error: `AliExpress: ${e.code} - ${e.msg || e.sub_msg || ""}` }),
+      { status: 502, headers: { "Content-Type": "application/json" } }
+    );
   }
 
   const rawItems = data?.aliexpress_ds_text_search_response?.data?.products?.selection_search_product || [];
@@ -101,7 +109,6 @@ export async function onRequestGet({ request, env }) {
       id: item.itemId,
       title: item.title,
       image: item.itemMainPic,
-      cost_usd: costUsd,
       price_usd: parseFloat(retailUsd),
       original_price_usd: parseFloat(item.targetOriginalPrice || retailUsd),
       discount: item.discount || "",
