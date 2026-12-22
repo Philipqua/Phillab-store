@@ -279,7 +279,7 @@
     const categoriesEl = document.getElementById('categories');
 
     function escapeHtml(s) {
-      return String(s || '').replace(/[&<>"']/g, c => ({'&':'&','<':'<','>':'>','"':'"',"'":'''}[c]));
+      return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
 
     // ===== Build Categories =====
