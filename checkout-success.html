@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f1117">
+  <title>Payment status — Phillab Store</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: #0f1117;
+      color: #e4e6f0;
+      font: 16px/1.6 system-ui, sans-serif;
+    }
+    main {
+      width: min(100%, 480px);
+      padding: 32px;
+      border: 1px solid #2e3344;
+      border-radius: 16px;
+      background: #1a1d28;
+      text-align: center;
+    }
+    h1 { margin: 0 0 12px; font-size: 1.7rem; }
+    p { color: #b5b8c7; }
+    #reference { overflow-wrap: anywhere; color: #e4e6f0; }
+    a {
+      display: inline-block;
+      margin-top: 16px;
+      padding: 10px 18px;
+      border-radius: 8px;
+      background: #6c5ce7;
+      color: #fff;
+      text-decoration: none;
+      font-weight: 700;
+    }
+  </style>
+</head>
+<body>
+  <main aria-live="polite">
+    <h1 id="title">Checking your payment…</h1>
+    <p id="message">Please wait while Paystack confirms your transaction.</p>
+    <p id="reference" hidden></p>
+    <a href="/Phillab/phillab_storefront.html">Return to store</a>
+  </main>
+  <script>
+    (async function () {
+      const title = document.getElementById("title");
+      const message = document.getElementById("message");
+      const referenceText = document.getElementById("reference");
+      const params = new URLSearchParams(location.search);
+      const reference = params.get("reference") || params.get("trxref");
+
+      if (!reference) {
+        title.textContent = "Payment not confirmed";
+        message.textContent = "We couldn't find a payment reference. Your cart has been kept.";
+        return;
+      }
+
+      try {
+        const response = await fetch(`/api/paystack-verify?reference=${encodeURIComponent(reference)}`);
+        const result = await response.json();
+        if (!response.ok || !result.paid) {
+          title.textContent = "Payment not completed";
+          message.textContent = result.error || "Paystack has not confirmed this payment. Your cart has been kept.";
+          return;
+        }
+
+        localStorage.setItem("phillab_cart", "[]");
+        title.textContent = "Payment received";
+        message.textContent = `Your payment was confirmed${result.amount ? ` for ${result.currency} ${Number(result.amount).toFixed(2)}` : ""}.`;
+        referenceText.textContent = `Order reference: ${result.reference}`;
+        referenceText.hidden = false;
+      } catch {
+        title.textContent = "Unable to confirm payment";
+        message.textContent = "We couldn't reach the payment verification service. Your cart has been kept; please contact support before trying again.";
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -38,6 +38,13 @@ async function refreshAccessToken(appKey, appSecret, refreshToken, kvBinding) {
 }
 
 export async function onRequestGet({ request, env }) {
+  if (!env.CHECKOUT_SECRET) {
+    return new Response(JSON.stringify({ error: "Checkout is not configured yet" }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" }
+    });
+  }
+
   const url = new URL(request.url);
   const keyword = url.searchParams.get("keyword") || "wireless earbuds";
   const country = url.searchParams.get("country") || "GH";
@@ -102,21 +109,28 @@ export async function onRequestGet({ request, env }) {
 
   const rawItems = data?.aliexpress_ds_text_search_response?.data?.products?.selection_search_product || [];
 
-  const products = rawItems.map((item) => {
+  const exp = Date.now() + 24 * 60 * 60 * 1000;
+  const products = await Promise.all(rawItems.map(async (item) => {
     const costUsd = parseFloat(item.targetSalePrice || "0");
     const retailUsd = (costUsd * markup).toFixed(2);
+    const price = parseFloat(retailUsd);
+    const id = String(item.itemId);
+    const title = item.title;
+    const sig = await signSha256({ exp, id, price, title }, env.CHECKOUT_SECRET);
     return {
+      exp,
+      sig,
       id: item.itemId,
-      title: item.title,
+      title,
       image: item.itemMainPic,
-      price_usd: parseFloat(retailUsd),
+      price_usd: price,
       original_price_usd: parseFloat(item.targetOriginalPrice || retailUsd),
       discount: item.discount || "",
       rating: item.score || "4.8",
       orders: item.orders || "100+",
       ali_url: item.itemUrl?.startsWith("//") ? `https:${item.itemUrl}` : item.itemUrl
     };
-  });
+  }));
 
   return new Response(
     JSON.stringify(

@@ -476,11 +476,6 @@
       document.getElementById('overlay').classList.toggle('open', open);
     }
 
-    function checkout() {
-      if (cart.length === 0) { alert('Your cart is empty.'); return; }
-      alert('Ready to connect Paystack / Stripe checkout! Cart Total: ' + document.getElementById('cartTotal').textContent);
-    }
-
     // ===== Info modals (Support / Company) =====
     const INFO = {
       support: `
@@ -531,5 +526,6 @@
     renderCart();
     loadProducts();
   </script>
+  <script src="/checkout.js"></script>
 </body>
 </html>

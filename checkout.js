@@ -43,27 +43,12 @@ window.checkout = function () {
         body: JSON.stringify({ items: cart, customer: Object.fromEntries(new FormData(e.target)) })
       });
       const data = await res.json();
-      if (!data.url) throw new Error(data.error);
+      if (!res.ok || !data.url) throw new Error(data.error || "Unable to start checkout.");
       location.href = data.url;
     } catch (err) {
-      alert(err.message);
+      alert(err.message || "Unable to start checkout.");
       pay.disabled = false;
     }
   };
   box.showModal();
 };
-
-// Confirm payment when Paystack sends the customer back
-(async function () {
-  const ref = new URLSearchParams(location.search).get("reference");
-  if (!ref) return;
-  const data = await (await fetch(`/api/paystack-verify?reference=${encodeURIComponent(ref)}`)).json();
-  if (data.paid) {
-    cart = [];
-    saveCart();
-    alert(`Payment received. Your order reference is ${data.reference}`);
-  } else {
-    alert("Payment was not completed. Your cart has been kept.");
-  }
-  history.replaceState(null, "", location.pathname);
-})();
