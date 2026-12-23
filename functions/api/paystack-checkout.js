@@ -82,6 +82,7 @@ export async function onRequestPost({ request, env }) {
       email: customer.email,
       amount,
       currency: "GHS",
+      channels: ["card", "mobile_money"],
       callback_url: new URL("/checkout-success.html", request.url).href,
       metadata: { customer, items: lines, total_usd: totalUsd.toFixed(2) }
     })
