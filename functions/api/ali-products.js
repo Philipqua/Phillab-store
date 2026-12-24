@@ -37,6 +37,32 @@ async function refreshAccessToken(appKey, appSecret, refreshToken, kvBinding) {
   return data;
 }
 
+function asList(value) {
+  if (Array.isArray(value)) return value.flatMap(asList);
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (text.startsWith("[") || text.startsWith("{")) {
+      try {
+        return asList(JSON.parse(text));
+      } catch {}
+    }
+    return text.split(/[;,\n]/).map((entry) => entry.trim().replace(/^["']|["']$/g, "")).filter(Boolean).flatMap((entry) => {
+      try {
+        const url = new URL(entry, "https://www.aliexpress.com");
+        return ["https:", "http:"].includes(url.protocol) ? [url.href] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+  if (value && typeof value === "object") {
+    if (value.string) return asList(value.string);
+    const url = value.url || value.imageUrl || value.image_url;
+    return typeof url === "string" ? asList(url) : [];
+  }
+  return [];
+}
+
 export async function onRequestGet({ request, env }) {
   if (!env.CHECKOUT_SECRET) {
     return new Response(JSON.stringify({ error: "Checkout is not configured yet" }), {
@@ -117,17 +143,28 @@ export async function onRequestGet({ request, env }) {
     const id = String(item.itemId);
     const title = item.title;
     const sig = await signSha256({ exp, id, price, title }, env.CHECKOUT_SECRET);
+    const images = [...new Set([
+      ...asList(item.itemMainPic),
+      ...asList(item.productSmallImageUrls),
+      ...asList(item.productSmallImageUrl),
+      ...asList(item.imageUrls),
+      ...asList(item.images)
+    ])];
     return {
       exp,
       sig,
       id: item.itemId,
       title,
-      image: item.itemMainPic,
+      image: images[0] || "",
+      images,
       price_usd: price,
       original_price_usd: parseFloat(item.targetOriginalPrice || retailUsd),
       discount: item.discount || "",
       rating: item.score || "4.8",
       orders: item.orders || "100+",
+      description: item.description || item.productDescription || item.productDesc || item.itemDescription || "",
+      shipping: item.shippingInfo || item.shipping || item.shippingMethod || item.deliveryInfo || "",
+      deliveryEstimate: item.deliveryTime || item.deliveryDays || item.estimatedDelivery || "",
       ali_url: item.itemUrl?.startsWith("//") ? `https:${item.itemUrl}` : item.itemUrl
     };
   }));
