@@ -22,9 +22,17 @@ async function sign(params, secret) {
 }
 
 export async function onRequestPost({ request, env }) {
-  const rate = Number.parseFloat(env.USD_GHS_RATE);
-  if (!env.PAYSTACK_SECRET_KEY || !env.CHECKOUT_SECRET || !(rate > 0)) {
-    return reply({ error: "Checkout is not configured yet" }, 500);
+  const missing = ["PAYSTACK_SECRET_KEY", "CHECKOUT_SECRET"]
+    .filter((key) => typeof env[key] !== "string" || !env[key].trim());
+  const rateValue = typeof env.USD_GHS_RATE === "string" ? env.USD_GHS_RATE.trim() : "";
+  const rate = Number(rateValue);
+  if (!rateValue || !Number.isFinite(rate) || rate <= 0) {
+    missing.push("USD_GHS_RATE (must be a positive number)");
+  }
+  if (missing.length) {
+    return reply({
+      error: `Checkout configuration is missing or invalid: ${missing.join(", ")}. Set these in Cloudflare Pages > Settings > Variables and Secrets for the Production environment, then redeploy.`
+    }, 500);
   }
 
   let body;
