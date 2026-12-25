@@ -64,17 +64,23 @@
       try {
         const response = await fetch(`/api/paystack-verify?reference=${encodeURIComponent(reference)}`);
         const result = await response.json();
-        if (!response.ok || !result.paid) {
+        if (!result.paid) {
           title.textContent = "Payment not completed";
-          message.textContent = result.error || "Paystack has not confirmed this payment. Your cart has been kept.";
+          message.textContent = result.error || "We couldn't confirm and save your order. Your cart has been kept; contact support before trying again.";
+          return;
+        }
+
+        referenceText.textContent = `Payment reference: ${result.reference || reference}`;
+        referenceText.hidden = false;
+        if (!response.ok || !result.order_saved) {
+          title.textContent = "Payment received — order needs attention";
+          message.textContent = result.error || "Your payment is confirmed, but we couldn't save the order yet. Please contact support and share your payment reference. Your cart has been kept.";
           return;
         }
 
         localStorage.setItem("phillab_cart", "[]");
-        title.textContent = "Payment received";
-        message.textContent = `Your payment was confirmed${result.amount ? ` for ${result.currency} ${Number(result.amount).toFixed(2)}` : ""}.`;
-        referenceText.textContent = `Order reference: ${result.reference}`;
-        referenceText.hidden = false;
+        title.textContent = "Order confirmed!";
+        message.textContent = `Your payment was verified and your order saved${result.amount ? ` (${result.currency} ${Number(result.amount).toFixed(2)})` : ""}. Keep this reference for your records.`;
       } catch {
         title.textContent = "Unable to confirm payment";
         message.textContent = "We couldn't reach the payment verification service. Your cart has been kept; please contact support before trying again.";

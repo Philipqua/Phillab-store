@@ -1,50 +1,48 @@
-export async function onRequestGet(context) {
-  const cors = {
-    "Access-Control-Allow-Origin": "https://phillab.store",
-    "Content-Type": "application/json",
-  };
+import { reply, savePaidOrder, verifyPaystackTransaction } from "./_orders.js";
+
+export async function onRequestGet({ request, env }) {
+  const secret = env.PAYSTACK_SECRET_KEY;
+  if (!secret) return reply({ error: "PAYSTACK_SECRET_KEY is not configured." }, 500);
+
+  const reference = new URL(request.url).searchParams.get("reference");
+  if (!reference) return reply({ error: "Reference is required." }, 400);
+
+  let transaction;
+  try {
+    transaction = await verifyPaystackTransaction(reference, secret);
+  } catch (error) {
+    console.error(error);
+    return reply({ error: "Unable to verify this payment right now." }, 502);
+  }
+
+  if (transaction.status !== "success") {
+    return reply({
+      status: transaction.status,
+      paid: false,
+      reference: transaction.reference
+    });
+  }
 
   try {
-    const secret = context.env.PAYSTACK_SECRET_KEY;
-    if (!secret) throw new Error("PAYSTACK_SECRET_KEY is not configured");
-
-    const url = new URL(context.request.url);
-    const reference = url.searchParams.get("reference");
-    if (!reference) throw new Error("Reference is required");
-
-    const res = await fetch(
-      `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
-      { headers: { Authorization: `Bearer ${secret}` } }
-    );
-
-    const data = await res.json();
-    if (!data.status) throw new Error(data.message || "Verification failed");
-
-    const tx = data.data;
-    return new Response(
-      JSON.stringify({
-        status: tx.status,
-        paid: tx.status === "success",
-        amount: tx.amount / 100,
-        currency: tx.currency,
-        reference: tx.reference,
-        paid_at: tx.paid_at,
-        customer: tx.customer?.email,
-      }),
-      { headers: cors }
-    );
-  } catch (err) {
-    return new Response(JSON.stringify({ error: err.message }), { status: 500, headers: cors });
+    const { notificationStatus } = await savePaidOrder(transaction, env);
+    return reply({
+      status: transaction.status,
+      paid: true,
+      order_saved: true,
+      notification_status: notificationStatus,
+      amount: transaction.amount / 100,
+      currency: transaction.currency,
+      reference: transaction.reference,
+      paid_at: transaction.paid_at
+    });
+  } catch (error) {
+    console.error(error);
+    return reply({
+      status: transaction.status,
+      paid: true,
+      order_saved: false,
+      reference: transaction.reference,
+      error: "Payment confirmed, but we couldn't save your order yet. Please contact support with this reference."
+    }, 503);
   }
-}
-
-export async function onRequestOptions() {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "https://phillab.store",
-      "Access-Control-Allow-Methods": "GET, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
-    },
-  });
 }
