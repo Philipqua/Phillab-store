@@ -282,6 +282,7 @@
     let currentPage = 1;
     let totalCount = 0;
     let currentKeyword = 'wireless earbuds';
+    let productDetailRequest = 0;
     let searchTimer = null;
     let cart = JSON.parse(localStorage.getItem('phillab_cart') || '[]');
 
@@ -312,15 +313,6 @@
         return [...new Set(values)].join(' · ');
       }
       return '';
-    }
-
-    function safeProductUrl(value) {
-      try {
-        const url = new URL(value, location.href);
-        return ['https:', 'http:'].includes(url.protocol) ? url.href : '';
-      } catch {
-        return '';
-      }
     }
 
     // ===== Build Categories =====
@@ -438,14 +430,11 @@
     }
 
     // ===== Product modal =====
-    function openProduct(id) {
-      const p = allProducts.find(x => String(x.id) === String(id));
-      if (!p) return;
+    function renderProductDetail(p, detailError = '') {
       const images = [...new Set([...(Array.isArray(p.images) ? p.images : []), p.image].filter(Boolean))];
       const description = displayField(p.description);
       const shipping = displayField(p.shipping);
       const deliveryEstimate = displayField(p.deliveryEstimate);
-      const sourceUrl = safeProductUrl(p.ali_url);
       const ignoredWords = new Set(['and', 'for', 'with', 'the', 'new', 'wireless', 'bluetooth']);
       const productWords = new Set(String(p.title).toLowerCase().match(/[a-z0-9]+/g)?.filter(word => word.length > 2 && !ignoredWords.has(word)) || []);
       const related = allProducts
@@ -461,7 +450,7 @@
         .map(({ item }) => item);
       document.getElementById('productDetail').innerHTML = `
         <div class="product-gallery">
-          <div class="product-detail-img"><img data-main-product-image src="${escapeHtml(images[0] || p.image)}" alt="${escapeHtml(p.title)}"></div>
+          <div class="product-detail-img"><img data-main-product-image src="${escapeHtml(images[0] || p.image)}" alt="${escapeHtml(p.title)}" onerror="this.style.visibility='hidden'"></div>
           ${images.length > 1 ? `<div class="product-thumbnails" aria-label="More product photos">${images.map((image, index) => `
             <button class="product-thumbnail${index === 0 ? ' active' : ''}" type="button" data-image-index="${index}" aria-label="Show product photo ${index + 1}" aria-pressed="${index === 0}">
               <img src="${escapeHtml(image)}" alt="">
@@ -472,12 +461,11 @@
           <h2>${escapeHtml(p.title)}</h2>
           <div class="product-detail-price">$${Number(p.price_usd).toFixed(2)}</div>
           <div class="product-detail-meta">Rating: ★ ${escapeHtml(p.rating)} (${escapeHtml(p.orders)} orders)</div>
-          ${description ? `<section class="product-detail-section"><h3>About this item</h3><p>${escapeHtml(description)}</p></section>` : `<section class="product-detail-section"><h3>Product description</h3><p>Full product specifications are not included in the catalog feed. View the seller listing for the complete description.</p></section>`}
+          ${description ? `<section class="product-detail-section"><h3>About this item</h3><p>${escapeHtml(description)}</p></section>` : `<section class="product-detail-section"><h3>Product description</h3><p>${detailError ? escapeHtml(detailError) : 'Loading the full product description…'}</p></section>`}
           <section class="product-detail-section">
             <h3>Shipping to Ghana</h3>
-            <p>${shipping ? escapeHtml(shipping) : 'Shipping options are set by the seller and are not included in our catalog feed.'}${deliveryEstimate ? ` Delivery estimate: ${escapeHtml(deliveryEstimate)}.` : ' Check the seller listing for current delivery options and estimated arrival.'}</p>
+            <p>${shipping ? escapeHtml(shipping) : 'Shipping options are set by the seller and are not included in the product feed.'}${deliveryEstimate ? ` Delivery estimate: ${escapeHtml(deliveryEstimate)}.` : ''}</p>
           </section>
-          ${sourceUrl ? `<a class="product-source-link" href="${escapeHtml(sourceUrl)}" target="_blank" rel="noopener noreferrer">See full listing, specifications &amp; shipping options ↗</a>` : ''}
           <button class="add-cart-btn" onclick="addToCart('${escapeHtml(p.id)}', this)">Add to Cart</button>
         </div>
         ${related.length ? `<section class="related-products"><h3>Related picks</h3><div class="related-products-grid">${related.map(item => `
@@ -501,8 +489,34 @@
       document.querySelectorAll('#productDetail [data-related-id]').forEach(button => {
         button.onclick = () => openProduct(button.dataset.relatedId);
       });
+    }
+
+    async function openProduct(id) {
+      const p = allProducts.find(x => String(x.id) === String(id));
+      if (!p) return;
+      const requestId = ++productDetailRequest;
+      renderProductDetail(p, p.detailError || '');
       document.getElementById('productModal').classList.add('open');
       document.getElementById('overlay').classList.add('open');
+      if (p.detailsLoaded) return;
+
+      try {
+        const response = await fetch(`/api/ali-product?id=${encodeURIComponent(p.id)}`);
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Product details are temporarily unavailable.');
+        p.images = [...new Set([...(Array.isArray(p.images) ? p.images : []), ...(Array.isArray(data.images) ? data.images : [])])];
+        p.image = p.images[0] || p.image;
+        p.description = data.description || p.description;
+        p.detailsLoaded = true;
+        p.detailError = '';
+        if (requestId === productDetailRequest) renderProductDetail(p);
+      } catch (error) {
+        p.detailsLoaded = true;
+        p.detailError = error.message || 'Product details are temporarily unavailable.';
+        if (requestId === productDetailRequest) {
+          renderProductDetail(p, p.detailError);
+        }
+      }
     }
 
     // ===== Cart =====

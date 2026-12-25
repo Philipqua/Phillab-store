@@ -1,41 +1,5 @@
 // functions/api/ali-products.js
-
-async function signSha256(params, appSecret, apiPath = "") {
-  const sortedKeys = Object.keys(params).sort();
-  const signBase = apiPath + sortedKeys.map((k) => `${k}${params[k]}`).join("");
-
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(appSecret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(signBase));
-  return Array.from(new Uint8Array(sig))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("")
-    .toUpperCase();
-}
-
-async function refreshAccessToken(appKey, appSecret, refreshToken, kvBinding) {
-  const apiPath = "/auth/token/refresh";
-  const params = {
-    app_key: appKey,
-    refresh_token: refreshToken,
-    sign_method: "sha256",
-    timestamp: Date.now().toString()
-  };
-  params.sign = await signSha256(params, appSecret, apiPath);
-
-  const res = await fetch(`https://api-sg.aliexpress.com/rest${apiPath}?${new URLSearchParams(params).toString()}`);
-  const data = await res.json();
-  if (data.access_token && kvBinding) {
-    await kvBinding.put("token_data", JSON.stringify(data));
-  }
-  return data;
-}
+import { refreshAccessToken, signSha256 } from "./_ali.js";
 
 function asList(value) {
   if (Array.isArray(value)) return value.flatMap(asList);
