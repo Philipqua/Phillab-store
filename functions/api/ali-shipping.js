@@ -1,18 +1,15 @@
 // GET /api/ali-shipping?id=PRODUCT_ID&country=US&sku=SKU_ID (country and sku are optional)
+import { signSha256 } from "./_ali.js";
+
 const reply = (body, status = 200) =>
   new Response(JSON.stringify(body, null, 2), { status, headers: { "Content-Type": "application/json" } });
 
 async function call(env, token, method, extra) {
   const params = {
-    method, app_key: env.ALI_APP_KEY, session: token,
+    method, app_key: (env.ALI_APP_KEY || "").trim(), session: token.trim(),
     sign_method: "sha256", timestamp: Date.now().toString(), ...extra
   };
-  const base = Object.keys(params).sort().map((k) => k + params[k]).join("");
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey("raw", enc.encode(env.ALI_APP_SECRET),
-    { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const sig = await crypto.subtle.sign("HMAC", key, enc.encode(base));
-  params.sign = [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+  params.sign = await signSha256(params, (env.ALI_APP_SECRET || "").trim(), "");
   const res = await fetch("https://api-sg.aliexpress.com/sync", { method: "POST", body: new URLSearchParams(params) });
   return res.json();
 }
