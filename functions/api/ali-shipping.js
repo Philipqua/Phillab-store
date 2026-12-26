@@ -33,7 +33,7 @@ export async function onRequestGet({ request, env }) {
   });
   const list = product?.aliexpress_ds_product_get_response?.result
     ?.ae_item_sku_info_dtos?.ae_item_sku_info_d_t_o;
-  if (!list?.length) return reply({ step: "product", raw: product }, 502);
+  if (!list?.length) return reply({ step: "product", raw: product }); // 200 so Cloudflare does not hide the details
 
   const variants = list.map((s) => ({
     sku_id: String(s.sku_id),
